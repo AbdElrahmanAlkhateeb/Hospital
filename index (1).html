@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Pretend Town Hospital</title>
+<meta name="claude:search" content="A pretend-play hospital game. Doctors make accounts and patient profiles, pick a body part and scan it by X-ray, CT, MRI, ultrasound and more, and run life-support machines with live vital signs.">
+<link href="https://fonts.googleapis.com/css2?family=Lexend:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light;--bg:#e8f3f1;--card:#fff;--ink:#10343a;--soft:#587278;--line:#c5dcd9;--main:#00796f;--on:#fff;--bad:#c4314b;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media(prefers-color-scheme:dark){:root{color-scheme:dark;--bg:#0c1f23;--card:#143035;--ink:#e4f4f2;--soft:#9bbbbb;--line:#2a4c51;--main:#4cc9bb;--on:#06201d;--bad:#ff7a8d}}
+*{box-sizing:border-box}html{scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 Lexend,system-ui,sans-serif}
+main{max-width:640px;margin:auto;padding:14px}
+h1{font-size:22px;margin:4px 0}h2{font-size:17px;margin:0 0 10px}p{margin:6px 0}
+section{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:14px;margin:12px 0}
+button,input,select,textarea{font:inherit;border-radius:10px;border:1px solid var(--line);padding:10px;background:var(--card);color:var(--ink)}
+input,select,textarea{width:100%;margin:4px 0 8px}
+button{cursor:pointer}button.go,button[aria-pressed=true]{background:var(--main);color:var(--on);border-color:var(--main)}
+button:focus-visible{outline:3px solid var(--main);outline-offset:2px}
+.row{display:flex;flex-wrap:wrap;gap:8px;align-items:center}.between{justify-content:space-between}
+.list button{display:block;width:100%;text-align:left;margin:6px 0}
+small{color:var(--soft)}
+.view{background:#000;border-radius:14px;padding:8px;text-align:center}
+canvas{max-width:100%;border-radius:8px}
+.vit{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;text-align:center}.vit b{display:block;font-size:22px}
+.bad{color:var(--bad);font-weight:600}
+</style></head><body><main id="app"></main>
+<script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.5/firebase-firestore-compat.js"></script>
+<script>
+const firebaseConfig = {
+  apiKey: "AIzaSyDCpWDD5vG5QaNyzJfN_CbugiYEyhOZ3bA",
+  authDomain: "hospital-24a8a.firebaseapp.com",
+  projectId: "hospital-24a8a",
+  storageBucket: "hospital-24a8a.firebasestorage.app",
+  messagingSenderId: "554620170657",
+  appId: "1:554620170657:web:5ac60a8c5526efa7b49be0"
+};
+
+const $=s=>document.querySelector(s),app=$('#app');
+const esc=t=>String(t??'').replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const MODS=['X-ray','CT','MRI','Ultrasound','PET','DEXA bone density','Fluoroscopy','Angiography','Mammogram','Thermal','Endoscopy','ECG (heart)','EEG (brain)'];
+const PARTS=['Head','Neck','Chest','Abdomen','Pelvis','Spine','Shoulder','Elbow','Hand','Hip','Knee','Foot'];
+const ONLY={'Mammogram':['Chest'],'ECG (heart)':['Chest'],'EEG (brain)':['Head'],'Endoscopy':['Neck','Chest','Abdomen','Pelvis']};
+const ORG={Brain:'Head',Eyes:'Head',Teeth:'Head',Thyroid:'Neck',Lungs:'Chest',Heart:'Chest',Liver:'Abdomen',Gallbladder:'Abdomen',Stomach:'Abdomen',Pancreas:'Abdomen',Spleen:'Abdomen',Kidneys:'Abdomen',Intestines:'Abdomen',Bladder:'Pelvis'};
+const SHAPE={Brain:[[150,150,65,60]],Eyes:[[120,185,17,15],[180,185,17,15]],Teeth:[[150,265,38,13]],Thyroid:[[135,190,11,22],[165,190,11,22]],Lungs:[[100,185,35,75],[200,185,35,75]],Heart:[[165,225,35,42]],Liver:[[115,165,55,32]],Gallbladder:[[128,200,11,18]],Stomach:[[180,180,28,40]],Pancreas:[[150,215,48,11]],Spleen:[[215,170,20,30]],Kidneys:[[105,225,18,32],[195,225,18,32]],Intestines:[[150,275,60,48]],Bladder:[[150,285,26,24]]};
+const LABS={'Blood sugar':['mg/dL',70,140],'Hemoglobin':['g/dL',12,17],'White cells':['thousand/µL',4,11],'Cholesterol':['mg/dL',125,200],'Kidney creatinine':['mg/dL',1,2],'Liver ALT':['U/L',7,56]};
+const DEVS=['CPAP mask','Nebulizer','Chest drain','Urine catheter','Blood pressure cuff','Glucose monitor','Blood warmer','Leg compression pump','Incubator','Traction frame','Ventilator','Oxygen mask','Heart monitor','Pulse oximeter','Defibrillator','Pacemaker','IV drip','Infusion pump','Feeding tube','Dialysis machine','ECMO (heart-lung)','Brain pressure monitor','Suction pump','Warming blanket'];
+let db=null,docs={},pats={},me=null,pid=null,part='Chest',mod='X-ray',scan=null,msg='';
+const local=(k,v)=>{try{if(v===undefined)return JSON.parse(localStorage.getItem(k));localStorage.setItem(k,JSON.stringify(v))}catch(e){return null}};
+function save(col,id,o){(col==='doctors'?docs:pats)[id]=o;
+ if(db)db.doc(col+'/'+id).set(o).catch(()=>{msg='Could not save to the shared records. Check you have permission to edit.';render()});
+ else local('pt-'+col,col==='doctors'?docs:pats)}
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,6);
+async function hash(t){const b=await crypto.subtle.digest('SHA-256',new TextEncoder().encode('pt:'+t));return[...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('')}
+function rng(s){let h=2166136261;for(const c of s)h=Math.imul(h^c.charCodeAt(0),16777619);return()=>{h=Math.imul(h^h>>>15,2246822507);h=Math.imul(h^h>>>13,3266489909);return((h^=h>>>16)>>>0)/4294967296}}
+const wear=p=>Math.min(1,Math.max(0,(p.age-30)/55)+({Light:0,Medium:.12,Heavy:.28}[p.work]||0)+({Short:0,Medium:.05,Long:.12}[p.walk]||0));
+
+function draw(cv,p,s){
+ const g=cv.getContext('2d'),r=rng(p.id+s.part+s.mod+s.n),w=wear(p),f=Object.values(p).includes('Female');
+ const j=a=>(r()-.5)*a;
+ const el=(x,y,a,b,c,rot=0)=>{g.fillStyle=c;g.beginPath();g.ellipse(x,y,a,b,rot,0,7);g.fill()};
+ const ln=(pts,wd,c)=>{g.strokeStyle=c;g.lineWidth=wd;g.lineCap=g.lineJoin='round';g.beginPath();pts.forEach((q,i)=>g[i?'lineTo':'moveTo'](q[0],q[1]));g.stroke()};
+ g.fillStyle='#04080a';g.fillRect(0,0,300,380);
+ const P=s.region||ORG[s.part]||s.part,M=s.mod,age=p.age;
+ if(M.startsWith('ECG')||M.startsWith('EEG')){const n=M[1]==='C'?3:6,fast=40+j(16)+(age>60?6:0);
+  for(let k=0;k<n;k++){const y=(k+.6)*360/n,pt=[];for(let x=0;x<300;x+=2){const t=(x+k*7)%fast;
+   pt.push([x,y+(M[1]==='C'?(t<3?-35:t<6?12:t>16&&t<24?-8:j(2)):Math.sin(x/(3+k))*8+j(18))])}ln(pt,1.5,'#5dffa8')}}
+ else if(M==='Endoscopy'){for(let i=12;i>0;i--)el(150+j(14),190+j(14),i*12,i*13,`hsl(${355+j(14)} 60% ${12+i*4}%)`);el(150+j(30),190+j(30),18,26,'#1a0305')}
+ else if(M==='CT'||M==='MRI'||M==='PET'){
+  const mri=M==='MRI',bone=mri?'#333':'#eee',soft=mri?'#999':'#555',rx=(P==='Head'?100:['Hand','Elbow','Knee','Foot','Neck'].includes(P)?80:125)+j(12)+(f?-6:4);
+  el(150,190,rx+8,rx*.85+8,mri?'#ddd':'#333');el(150,190,rx,rx*.85,soft);
+  if(P==='Head'){el(150,190,rx*.9,rx*.82,bone);el(150,190,rx*.82,rx*.74,mri?'#aaa':'#666');for(let i=0;i<60;i++)el(150+j(rx*1.3),190+j(rx),3+r()*9,2+r()*4,mri?'#888':'#5a5a5a',r()*3);const v=8+w*14;el(137,185,v*.6,v*1.6,'#222',-.3);el(163,185,v*.6,v*1.6,'#222',.3)}
+  else if(P==='Chest'){el(100,185,38+j(8),62,'#161616');el(200,185,38+j(8),62,'#161616');el(160,200,28,30,soft);for(let a=0;a<7;a+=.55)el(150+Math.cos(a)*rx*.88,190+Math.sin(a)*rx*.74,9,5,bone,a+1.6);el(150,265,17,15,bone)}
+  else if(P==='Abdomen'||P==='Pelvis'){for(let i=0;i<22;i++)el(150+j(150),175+j(90),10+r()*18,9+r()*12,`hsl(0 0% ${20+r()*40}%)`);if(P==='Pelvis'){el(75,205,22,48,bone,f?-.8:-.5);el(225,205,22,48,bone,f?.8:.5)}else{el(90,160,48,38,soft)}el(150,255,21,19,bone)}
+  else{el(150+j(10),190,28+j(6),28,bone);el(150,190,14,14,mri?'#bbb':'#999');if(P!=='Neck')el(185,215,11,12,bone);else el(150,145,18,18,'#111')}
+  if(M==='PET'){g.globalCompositeOperation='screen';const spot=(x,y,a,h)=>{const q=g.createRadialGradient(x,y,0,x,y,a);q.addColorStop(0,`hsl(${h} 100% 55%)`);q.addColorStop(1,'#000');el(x,y,a,a,q)};
+   spot(150+j(40),200+j(40),45,0);for(let i=0;i<5;i++)spot(150+j(150),190+j(130),20+r()*20,200+r()*100);g.globalCompositeOperation='source-over'}}
+ else if(M==='Ultrasound'){g.save();g.beginPath();g.moveTo(150,20);g.arc(150,20,340,Math.PI*.32,Math.PI*.68);g.clip();for(let i=0;i<5000;i++){const v=20+r()*90|0;el(r()*300,r()*380,2.5,1,`rgb(${v},${v},${v})`)}for(let i=0;i<4;i++)el(150+j(120),130+i*55+j(20),20+r()*35,8+r()*20,i%2?'#0a0a0acc':'#cccccc66',j(1));g.restore()}
+ else if(M==='Thermal'){g.fillStyle='#14105a';g.fillRect(0,0,300,380);for(let i=4;i>0;i--)el(150,190,(f?60:68)+i*9,120+i*14,`hsl(${i*48} 95% 50%)`);for(let i=0;i<6;i++)el(150+j(100),190+j(190),12+r()*18,14+r()*20,`hsla(${r()*55} 100% 55% / .7)`)}
+ else{const inv=M==='Fluoroscopy'||M==='Angiography',b=`rgba(232,240,245,${.93-w*.3})`,bx=f?.92:1,gap=16-w*12;
+  el(150,190,P==='Chest'||P==='Abdomen'||P==='Pelvis'?135*bx:90*bx,200,'#1d262a');
+  const L=(pts,wd)=>ln(pts.map(q=>[q[0]+j(5),q[1]+j(5)]),wd*bx,b);
+  if(P==='Head'){el(150,155,88*bx,100,'#8d999e');el(150,160,76*bx,88,'#3b474c');el(122,185,19,16,'#10181b');el(178,185,19,16,'#10181b');L([[100,235],[125,290],[175,290],[200,235]],18);for(let x=125;x<180;x+=9)L([[x,258],[x,272]],6)}
+  else if(P==='Chest'){el(95,190,48,100,'#0b1012');el(205,190,48,100,'#0b1012');for(let i=0;i<8;i++){const y=95+i*26;ln([[150,y],[75-j(6),y+8],[48+i,y+40]],7,'#cfd8dc77');ln([[150,y],[225+j(6),y+8],[252-i,y+40]],7,'#cfd8dc77')}L([[150,60],[150,330]],20);el(170,240,38+w*14,50,'#aab4b877',-.5);L([[50,80],[138,100]],9);L([[250,80],[162,100]],9);if(f){el(80,270,50,35,'#ffffff18');el(220,270,50,35,'#ffffff18')}}
+  else if(P==='Spine'||P==='Neck'||P==='Abdomen'){const c=j(20+w*40),n=P==='Neck'?7:11;for(let i=0;i<n;i++){const x=150+Math.sin(i/n*3.14)*c,y=40+i*(300/n),h=300/n-gap*.8-3;L([[x-14,y],[x+14,y]],h);if(r()<w*.6)el(x+(r()<.5?-30:30),y,8,4,b)}if(P==='Neck')el(150,20,60,30,'#8d999e')}
+  else if(P==='Pelvis'||P==='Hip'){const s2=f?18:0;el(85-s2/2,150,48,70,'#cfd8dc99',-.5);el(215+s2/2,150,48,70,'#cfd8dc99',.5);L([[150,90],[150,210]],45);L([[90,200],[130-s2,265],[150,250],[170+s2,265],[210,200]],16);el(78,230,27,27,b);el(222,230,27,27,b);L([[75,235],[40,270],[55,375]],30);L([[225,235],[260,270],[245,375]],30)}
+  else if(P==='Knee'){L([[150,0],[150,145]],46);L([[118,155],[182,155]],34);L([[115,188+gap],[185,188+gap]],30);L([[145,200+gap],[150,380]],40);L([[205,215+gap],[200,380]],15);el(150,150,24,28,'#ffffff55');if(w>.45){el(96,165,13,7,b);el(204,182,13,6,b)}}
+  else if(P==='Hand'||P==='Foot'){const n=P==='Hand'?[[55,190],[105,70],[148,45],[190,65],[232,105]]:[[90,60],[128,70],[160,85],[190,105],[215,130]];n.forEach((t,i)=>{const bs=[125+i*13,270],at=k=>[bs[0]+(t[0]-bs[0])*k,bs[1]+(t[1]-bs[1])*k];L([at(0),at(.48)],15);L([at(.48+gap/220),at(.74)],13);L([at(.74+gap/260),at(1)],10)});for(let i=0;i<8;i++)el(130+(i%4)*17,285+(i/4|0)*18,9,9,b);L([[140,330],[135,380]],24);L([[182,330],[188,380]],18)}
+  else if(P==='Shoulder'){L([[20,100],[150,90],[210,110]],18);el(205,185,30,75,'#cfd8dc77',-.4);el(122-gap,155,37,37,b);L([[110-gap,175],[80,380]],34)}
+  else{L([[90,0],[145,170]],34);el(150,185,32,22,b);L([[140,205+gap],[95,380]],22);L([[172,200+gap],[190,380]],18)}
+  if(M==='DEXA bone density'){g.globalCompositeOperation='multiply';g.fillStyle=w>.6?'#ff6b5a':w>.35?'#ffd24a':'#5ee08a';g.fillRect(0,0,300,380);g.globalCompositeOperation='source-over'}
+  if(M==='Mammogram'){g.fillStyle='#04080a';g.fillRect(0,0,300,380);el(0,190,200+j(30),150,'#4b565b');for(let i=0;i<90;i++)el(r()*140,100+r()*180,4+r()*14,2,'#c8d0d444',j(2))}
+  if(inv){g.globalCompositeOperation='difference';g.fillStyle='#ccc';g.fillRect(0,0,300,380);g.globalCompositeOperation='source-over'}
+  if(M==='Angiography'){const tree=(x,y,a,len,d)=>{if(!d)return;const X=x+Math.cos(a)*len,Y=y+Math.sin(a)*len;ln([[x,y],[X,Y]],d*1.6,'#111');tree(X,Y,a-.3-r()*.5,len*.8,d-1);tree(X,Y,a+.3+r()*.5,len*.8,d-1)};tree(150,370,-1.57,85,6)}}
+ if(SHAPE[s.part]&&!/^E[CE]G|Endo/.test(M))SHAPE[s.part].forEach(([x,y,a,c])=>{el(x+j(8),y+j(8),a*(.9+r()*.2),c*(.9+r()*.2),'#d8e6ea66');g.strokeStyle='#8fe8dc';g.lineWidth=1;g.stroke()});
+ g.fillStyle='#8fe8dc';g.font='12px sans-serif';g.fillText(`${p.name}  ${p.age}y ${f?'F':'M'}`,10,18);g.fillText(`${M}, ${P}, scan ${s.n}`,10,370)}
+
+function report(p,s){const w=wear(p),r=rng('f'+p.id+s.part+s.mod+s.n),out=[];
+ if(s.mod.startsWith('ECG'))out.push(p.age>60?'Steady rhythm with a few extra beats.':'Normal heart rhythm.');
+ else if(s.mod.startsWith('EEG'))out.push(p.status==='Coma'?'Slow brain waves, as expected in a coma.':'Normal awake brain waves.');
+ else if(w>.6)out.push(`Clear wear in the ${s.part.toLowerCase()}: narrower spaces and thinner bone.`);
+ else if(w>.3)out.push(`Mild wear in the ${s.part.toLowerCase()} from age and daily activity.`);
+ else out.push(`${s.part} looks healthy.`);
+ if(p.work==='Heavy')out.push('Heavy work puts extra strain here; advise rest.');
+ if(p.walk==='Long')out.push('Long daily travel: check hips, knees and feet.');
+ if(r()<.2)out.push('Small swelling seen. Scan again tomorrow.');
+ return out.join(' ')}
+
+const sel=(id,l,opts,v)=>`<label>${l}<select id="${id}">${opts.map(o=>`<option${o===v?' selected':''}>${esc(o)}</option>`).join('')}</select></label>`;
+const chips=(list,cur,k)=>`<div class="row">${list.map(x=>`<button data-${k}="${esc(x)}" aria-pressed="${[].concat(cur).includes(x)}">${esc(x)}</button>`).join('')}</div>`;
+const inp=(id,l,extra='',v='')=>`<label>${l}<input id="${id}" maxlength="60" value="${esc(v)}" ${extra}></label>`;
+const box=(h,b)=>`<section><h2>${h}</h2>${b}</section>`;
+const norm=p=>p&&({devs:[],scans:[],notes:'',log:[],meds:[],labs:[],custom:[],targets:[],set:{},ward:'Emergency',bed:'',blood:'Unknown',allergy:'',out:false,...p});
+const ST=['Stable','Sick','Injured','Critical','Coma'],WARDS=['Emergency','ICU','Surgery','Children','Heart','Brain','General'],BLOOD=['Unknown','A+','A-','B+','B-','AB+','AB-','O+','O-'];
+let tab='Chart',view='In hospital',find='';
+const now=()=>new Date().toLocaleString();
+function put(p,changes,text){save('patients',p.id,{...p,...changes,log:[...p.log,{at:now(),by:docs[me].name,text}].slice(-80)})}
+const items=(a,f,none)=>a.map(f).reverse().join('')||`<p>${none}</p>`;
+function plist(){const all=Object.values(pats).map(norm).filter(x=>x.out===(view==='Discharged')&&x.name.toLowerCase().includes(find.toLowerCase()));
+ return all.sort((a,b)=>(b.status==='Critical'||b.status==='Coma')-(a.status==='Critical'||a.status==='Coma')).map(x=>`<button data-open="${esc(x.id)}">${esc(x.name)}, ${+x.age} <small>${esc(x.status)}, ${esc(x.ward)} ${esc(x.bed)}</small></button>`).join('')||'<p>No patients here.</p>'}
+
+function render(){
+ const note=msg?`<p class="bad" role="alert">${esc(msg)}</p>`:'',where=db?'Records are shared between devices.':'Records are saved on this device only.';
+ if(!me||!docs[me]){app.innerHTML=`<h1>🏥 Pretend Town Hospital</h1><small>${where} Pretend play only.</small>${note}${box('Doctor log in or new account',inp('dn','Doctor name')+inp('dp','Secret PIN (pretend, don’t use a real one)','type="password"')+'<div class="row"><button class="go" id="login">Log in</button><button id="make">Create account</button></div>')}`;return}
+ const p=norm(pats[pid]);
+ if(!p){const a=Object.values(pats).map(norm),inside=a.filter(x=>!x.out);
+  app.innerHTML=`<div class="row between"><h1>🏥 Dr. ${esc(docs[me].name)}</h1><button id="out">Log out</button></div><small>${where}</small>${note}<section><div class="vit"><div><b>${inside.length}</b>In hospital</div><div><b>${inside.filter(x=>x.status==='Critical'||x.status==='Coma').length}</b>Urgent</div><div><b>${inside.filter(x=>x.ward==='ICU').length}</b>ICU</div><div><b>${a.length-inside.length}</b>Discharged</div></div></section><section class="list">${chips(['In hospital','Discharged'],view,'view')}${inp('find','Search by name','',find)}<div id="pl">${plist()}</div></section>${box('New patient',inp('nm','Name')+inp('ag','Age','type="number" min="0" max="120"')+sel('sx','Type of human',['Male','Female'])+inp('jb','Job or daily activity')+sel('wk','How heavy is the work?',['Light','Medium','Heavy'])+sel('wl','Daily walking or travel',['Short','Medium','Long'])+sel('st','Condition',ST)+sel('wd','Ward',WARDS)+inp('bd','Bed number')+sel('bl','Blood type',BLOOD)+inp('al2','Allergies')+'<button class="go" id="add">Admit patient</button>')}`;return}
+ const head=`<button id="back">Back to patients</button>${note}${box(esc(p.name),`<small>${+p.age} years, ${Object.values(p).includes('Female')?'Female':'Male'}, ${esc(p.job||'no job noted')}. Blood ${esc(p.blood)}. Allergies: ${esc(p.allergy||'none noted')}.</small>`+(p.out?`<p><b>Discharged: fully okay.</b> All records are kept.</p>${sel('again','Condition on return',ST)}<button class="go" id="readmit">Put back in hospital</button>`:'<p><button class="go" id="discharge">Fully okay: discharge from hospital</button></p>'))}`;
+ const tabs=p.out?['Chart','History']:['Chart','Scans','Machines','Labs and medicine','History'];if(!tabs.includes(tab))tab='Chart';
+ let body='';
+ if(tab==='Chart')body=box('Patient chart',(p.out?'':sel('cond','Condition',ST,p.status)+sel('ward','Ward',WARDS,p.ward)+inp('bed','Bed number','',p.bed)+inp('allergy','Allergies','',p.allergy))+`<label>Doctor notes<textarea id="nt" rows="5" maxlength="3000">${esc(p.notes)}</textarea></label><button class="go" id="keep">Save chart</button>`);
+ if(tab==='Scans'){const names=[...PARTS,...Object.keys(ORG),...p.targets.map(x=>x.n)];if(!names.includes(part))part='Chest';
+  const reg=p.targets.find(x=>x.n===part)?.r||ORG[part]||part,ok=MODS.filter(m=>!ONLY[m]||ONLY[m].includes(reg));if(!ok.includes(mod))mod='X-ray';
+  body=box('Body area',chips(PARTS,part,'part'))+box('Organs',chips(Object.keys(ORG),part,'part'))+box('Your own targets',chips(p.targets.map(x=>x.n),part,'part')+inp('tn','New target name')+sel('tr','Where is it?',PARTS)+'<button id="addt">Add target</button>')+box('Scanner',chips(ok,mod,'mod')+`<p><button class="go" id="scan" data-reg="${reg}" style="width:100%">Scan ${esc(part.toLowerCase())} with ${mod}</button></p>${scan?`<div class="view"><canvas id="cv" width="300" height="380" aria-label="Pretend scan image"></canvas></div><p>${esc(scan.text)}</p><small>By Dr. ${esc(scan.by)}, ${esc(scan.at)}</small>`:''}`)}
+ if(tab==='Machines')body=box('Live monitor','<div class="vit"><div><b id="hr"></b>Heart</div><div><b id="ox"></b>Oxygen %</div><div><b id="br"></b>Breaths</div><div><b id="tp"></b>Temp °C</div></div><p id="al" class="bad" aria-live="polite"></p><div class="view"><canvas id="mon" width="300" height="60"></canvas></div>')+box('Machines',chips([...DEVS,...p.custom],p.devs,'dev')+(p.devs.includes('Defibrillator')?'<p><button class="go" id="zap">Give shock</button></p>':'')+inp('cm','Make your own machine')+'<button id="addm">Add machine</button>')+box('Machine settings',inp('rate','Ventilator breaths per minute','type="number" min="8" max="30"',p.set.rate||14)+inp('o2','Oxygen strength %','type="number" min="21" max="100"',p.set.o2||50)+inp('drip','IV drip mL per hour','type="number" min="0" max="500"',p.set.drip||80)+'<button class="go" id="apply">Apply settings</button>');
+ if(tab==='Labs and medicine')body=box('Lab tests',chips(Object.keys(LABS),[],'lab')+items(p.labs,x=>`<p>${esc(x.text)} <small>${esc(x.at)}</small></p>`,'No tests yet.'))+box('Medicine orders (pretend)',inp('md','Medicine name')+sel('fq','How often',['Once','Every morning','Twice a day','Every 8 hours'])+'<button class="go" id="order">Order</button>'+p.meds.map((m,i)=>`<p>${esc(m.n)}, ${esc(m.f)} <button data-give="${i}">Give now</button> <button data-stop="${i}">Stop</button></p>`).join(''));
+ if(tab==='History')body=box('Scans',`<div class="list">${items(p.scans.map((s,i)=>[s,i]),([s,i])=>`<button data-old="${i}">${esc(s.mod)}, ${esc(s.part)} <small>${esc(s.at)}</small></button>`,'No scans yet.')}</div>${p.out&&scan?`<div class="view"><canvas id="cv" width="300" height="380"></canvas></div><p>${esc(scan.text)}</p>`:''}`)+box('Timeline',items(p.log,x=>`<p>${esc(x.text)}<br><small>Dr. ${esc(x.by)}, ${esc(x.at)}</small></p>`,'Nothing yet.'));
+ app.innerHTML=head+chips(tabs,tab,'tab')+body;
+ if(scan&&$('#cv'))draw($('#cv'),p,scan)}
+
+app.onclick=async e=>{const b=e.target.closest('button');if(!b)return;const d=b.dataset,p=norm(pats[pid]),v=i=>$('#'+i).value.trim();msg='';
+ if(b.id==='login'||b.id==='make'){const n=v('dn'),pin=v('dp');if(!n||pin.length<4)msg='Type a name and a PIN of at least 4 characters.';else{const id=[...n.toLowerCase()].map(c=>c.charCodeAt(0).toString(36)).join('-').slice(0,100),h=await hash(id+pin);
+  if(b.id==='make'){if(docs[id])msg='That doctor already exists. Press Log in.';else{save('doctors',id,{name:n,h});me=id}}else if(docs[id]?.h===h)me=id;else msg='Name or PIN is wrong, or this account isn’t made yet.';if(me)local('pt-me',me)}}
+ else if(b.id==='out'){me=null;local('pt-me',null)}
+ else if(b.id==='add'){const n=v('nm'),a=+v('ag');if(!n||v('ag')===''||a<0||a>120)msg='Add a name and an age from 0 to 120.';else{pid=uid();scan=null;tab='Chart';put(norm({id:pid,name:n,age:a,type:v('sx'),job:v('jb'),work:v('wk'),walk:v('wl'),status:v('st'),ward:v('wd'),bed:v('bd'),blood:v('bl'),allergy:v('al2')}),{},'Admitted to hospital')}}
+ else if(d.view)view=d.view;
+ else if(d.open){pid=d.open;scan=null;tab='Chart'}
+ else if(b.id==='back'){pid=null;scan=null}
+ else if(d.tab){tab=d.tab;scan=null}
+ else if(b.id==='discharge'){scan=null;put(p,{out:true,status:'Healthy',devs:[],meds:[]},'Discharged: fully okay')}
+ else if(b.id==='readmit'){const s=v('again');put(p,{out:false,status:s},'Admitted again: '+s)}
+ else if(b.id==='keep')put(p,p.out?{notes:v('nt')}:{notes:v('nt'),status:v('cond'),ward:v('ward'),bed:v('bed'),allergy:v('allergy')},'Chart updated');
+ else if(d.part){part=d.part;scan=null}
+ else if(d.mod){mod=d.mod;scan=null}
+ else if(b.id==='addt'){const n=v('tn');if(n&&![...PARTS,...Object.keys(ORG),...p.targets.map(x=>x.n)].includes(n)){part=n;scan=null;put(p,{targets:[...p.targets,{n,r:v('tr')}]},'New scan target: '+n)}}
+ else if(b.id==='scan'){const n=p.scans.reduce((m,s)=>Math.max(m,s.n),0)+1;scan={part,region:d.reg,mod,n,by:docs[me].name,at:now()};scan.text=report(p,scan);put(p,{scans:[...p.scans,scan].slice(-40)},`${mod} of ${part}`)}
+ else if(d.old){scan=p.scans[+d.old];if(!p.out){part=scan.part;mod=scan.mod;tab='Scans'}}
+ else if(d.dev){const x=d.dev,on=p.devs.includes(x);put(p,{devs:on?p.devs.filter(y=>y!==x):[...p.devs,x]},(on?'Removed ':'Connected ')+x)}
+ else if(b.id==='addm'){const n=v('cm');if(n&&![...DEVS,...p.custom].includes(n))put(p,{custom:[...p.custom,n]},'New machine: '+n)}
+ else if(b.id==='apply'){const c=(i,a,z)=>Math.min(z,Math.max(a,+v(i)||a));put(p,{set:{rate:c('rate',8,30),o2:c('o2',21,100),drip:c('drip',0,500)}},'Machine settings changed')}
+ else if(b.id==='zap')put(p,{},'Shock given');
+ else if(d.lab){const [u,a,z]=LABS[d.lab],x=Math.round(a+Math.random()*(z-a)*1.3);const text=`${d.lab}: ${x} ${u} (${x>z?'high':'normal'})`;put(p,{labs:[...p.labs,{text,at:now()}].slice(-30)},text)}
+ else if(b.id==='order'){const n=v('md');if(n)put(p,{meds:[...p.meds,{n,f:v('fq')}]},'Ordered '+n)}
+ else if(d.give)put(p,{},'Gave '+p.meds[+d.give].n);
+ else if(d.stop)put(p,{meds:p.meds.filter((m,i)=>i!==+d.stop)},'Stopped '+p.meds[+d.stop].n);
+ else return;
+ render()};
+app.oninput=e=>{if(e.target.id==='find'){find=e.target.value;$('#pl').innerHTML=plist()}};
+
+let t=0;setInterval(()=>{const p=pats[pid],c=$('#mon');if(!p||!c)return;t++;
+ const has=x=>(p.devs||[]).includes(x),bad=p.status==='Critical'||p.status==='Coma';
+ const breath=has('Ventilator')||has('ECMO (heart-lung)');
+ const hr=(has('Pacemaker')?72:p.status==='Coma'?52:p.status==='Critical'?128:p.status==='Stable'?76:96)+(t/8|0)%3;
+ const ox=breath?Math.min(99,90+((p.set?.o2||50)/6|0)):has('Oxygen mask')?(bad?94:99):p.status==='Coma'?82:p.status==='Critical'?86:97;
+ $('#hr').textContent=hr;$('#ox').textContent=ox;$('#br').textContent=has('Ventilator')?p.set?.rate||14:p.status==='Coma'?7:16;
+ $('#tp').textContent=has('Warming blanket')||!bad?'36.8':'35.4';
+ $('#al').textContent=ox<90?'Low oxygen. Connect a ventilator or oxygen mask.':p.status==='Coma'&&!has('Feeding tube')?'Coma patient needs a feeding tube.':'';
+ const g=c.getContext('2d');g.clearRect(0,0,300,60);g.strokeStyle='#5dffa8';g.beginPath();const step=3600/hr;
+ for(let x=0;x<300;x+=2){const k=(x+t*6)%step;g.lineTo(x,k<3?8:k<6?50:k>12&&k<20?30:38)}g.stroke()},150);
+
+me=local('pt-me');docs=local('pt-doctors')||{};pats=local('pt-patients')||{};render();
+(async()=>{try{if(!firebaseConfig)return;firebase.initializeApp(firebaseConfig);const d=firebase.firestore();db=d;docs={};pats={};
+ const watch=(col,set)=>d.collection(col).onSnapshot(s=>{const o={};s.docs.forEach(x=>o[x.id]=JSON.parse(JSON.stringify(x.data())));set(o);
+  const a=document.activeElement;if(!a||!/INPUT|TEXTAREA|SELECT/.test(a.tagName))render()},()=>{msg='Could not load the shared records.';render()});
+ watch('doctors',o=>docs=o);watch('patients',o=>pats=o)}catch(e){msg='Could not connect to Firebase. Check the pasted block and the internet.';render()}})();
+</script></body></html>
